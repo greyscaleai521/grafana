@@ -16,8 +16,9 @@
  *   - `defaultValues` (F4): global list of values treated as "default" by the
  *     category non-default filter counter.
  *       { key: 'filterDefaultValues', value: ['All', 'Production', ...] }
- *   - `defaultValuesByName` (F4): per-variable default value override for the
- *     counter.
+ *   - `defaultValuesByName` (F4): per-variable default that replaces the shared
+ *     default set for that variable. A variable at any other value, including
+ *     All / `$__all`, counts toward the counter.
  *       { key: 'filterDefaultValuesByName', value: { <variableName>: '<value>' } }
  *
  * All are sent either proactively (on iframe load) or in response to our
@@ -45,8 +46,8 @@ export interface ValidationConfig {
    */
   defaultValues: string[];
   /**
-   * F4 — per-variable (by name) default value override for the counter (e.g.
-   * `{ InspTarget: '1200' }`). A variable at this value is not counted.
+   * F4 — per-variable (by name) default that replaces the shared default set
+   * (e.g. `{ Mode: 'Production' }`). Only this value is unchanged; All counts.
    */
   defaultValuesByName: PatternMap;
 }

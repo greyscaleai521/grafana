@@ -11,9 +11,11 @@
  * - with no `@info:` token the whole string is the category (no tooltip);
  * - a variable with no description is uncategorized (shown under "Other").
  *
- * The non-default counter is kept generic here: empty/`$__all`/`All` are always
- * treated as default, and the host supplies any business-specific default
- * values over the postMessage bridge (see validationPatternRegistry).
+ * The non-default counter is generic: empty/`$__all`/`All` (and a variable's
+ * custom all-value) count as default, unless the host names an explicit
+ * default for that variable over the postMessage bridge (see
+ * validationPatternRegistry). An explicit default replaces the shared set, so
+ * Mode left on Production is unchanged and Mode moved to All counts.
  */
 import { type SceneVariable, type SceneVariableState, type VariableValue } from '@grafana/scenes';
 
@@ -73,13 +75,6 @@ export function isVariableActive(variable: SceneVariable, config: ValidationConf
   } = variable;
   const state = v.state;
 
-  // An "All" selection is the default state for an include-all variable. Detect
-  // it structurally so it holds regardless of a custom all-value or how the
-  // value is stored (`$__all`, the expanded option list, etc.).
-  if (typeof v.hasAllValue === 'function' && v.hasAllValue()) {
-    return false;
-  }
-
   // Consider both the value and (if different) the display text, so a default
   // expressed as a label (e.g. "Production") is recognised regardless of how
   // the variable stores it.
@@ -87,6 +82,22 @@ export function isVariableActive(variable: SceneVariable, config: ValidationConf
   const textStr = valueToString(state.text);
   if (textStr && !candidates.includes(textStr)) {
     candidates.push(textStr);
+  }
+
+  // A host-named default replaces the shared All / $__all / NULL / empty set.
+  // Otherwise Mode=All would match the shared "All" default and never increment
+  // the counter, even though the dashboard default is Production.
+  if (Object.prototype.hasOwnProperty.call(config.defaultValuesByName, state.name)) {
+    const explicit = config.defaultValuesByName[state.name];
+    return !candidates.some((c) => c === explicit);
+  }
+
+  // An "All" selection is the default state for an include-all variable that
+  // has no explicit default. Detect it structurally so it holds regardless of
+  // a custom all-value or how the value is stored (`$__all`, the expanded
+  // option list, etc.).
+  if (typeof v.hasAllValue === 'function' && v.hasAllValue()) {
+    return false;
   }
 
   if (candidates.every((c) => c === '')) {
@@ -97,10 +108,6 @@ export function isVariableActive(variable: SceneVariable, config: ValidationConf
   // A configured custom all-value (e.g. "NULL") is a default too.
   if (state.allValue) {
     defaultSet.add(state.allValue);
-  }
-  const perName = config.defaultValuesByName[state.name];
-  if (perName !== undefined) {
-    defaultSet.add(perName);
   }
 
   return !candidates.some((c) => defaultSet.has(c));
