@@ -59,6 +59,7 @@ describe('TimePicker', () => {
     const clock = screen.getByTestId(selectors.hiResTimestamps);
     const openButton = screen.getByTestId(selectors.openButton);
     expect(clock).toBeInTheDocument();
+    expect(clock).toHaveAttribute('data-hires', 'on');
     expect(clock.querySelector('svg')).toBeInTheDocument();
     expect(clock).not.toHaveTextContent('HiRes');
     expect(openButton).toContainElement(clock);
@@ -83,7 +84,55 @@ describe('TimePicker', () => {
     );
 
     expect(screen.getByTestId(selectors.hiResTimestamps).querySelector('svg')).toBeInTheDocument();
+    expect(screen.getByTestId(selectors.hiResTimestamps)).toHaveAttribute('data-hires', 'off');
     expect(screen.queryByText('HiRes')).not.toBeInTheDocument();
+  });
+
+  it('updates the HiRes clock from the draft range before apply', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-23T12:00:00.000Z'));
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    const recentRange: TimeRange = {
+      from: dateTimeParse('2026-12-21 00:00:00', { timeZone: 'utc' }),
+      to: dateTimeParse('2026-12-23 12:00:00', { timeZone: 'utc' }),
+      raw: {
+        from: '2026-12-21 00:00:00',
+        to: '2026-12-23 12:00:00',
+      },
+    };
+
+    try {
+      render(
+        <HiResTimestampsProvider value={{ enabled: true, interactive: false, onToggle: jest.fn() }}>
+          <TimeRangePicker
+            onChangeTimeZone={() => {}}
+            onChange={() => {}}
+            value={recentRange}
+            timeZone="utc"
+            onMoveBackward={() => {}}
+            onMoveForward={() => {}}
+            onZoom={() => {}}
+          />
+        </HiResTimestampsProvider>
+      );
+
+      const clock = screen.getByTestId(selectors.hiResTimestamps);
+      expect(clock).toHaveAttribute('data-hires', 'on');
+
+      await user.click(screen.getByTestId(selectors.openButton));
+      expect(clock).toHaveAttribute('data-hires', 'on');
+
+      const from = screen.getByRole('textbox', { name: 'From' });
+      await user.clear(from);
+      await user.type(from, '2026-09-29');
+      const to = screen.getByRole('textbox', { name: 'To' });
+      await user.clear(to);
+      await user.type(to, '2026-10-09');
+
+      expect(clock).toHaveAttribute('data-hires', 'off');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('auto-formats hour bounds when From/To would alert', () => {

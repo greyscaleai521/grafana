@@ -89,7 +89,8 @@ export function isVariableActive(variable: SceneVariable, config: ValidationConf
   // the counter, even though the dashboard default is Production.
   if (Object.prototype.hasOwnProperty.call(config.defaultValuesByName, state.name)) {
     const explicit = config.defaultValuesByName[state.name];
-    return !candidates.some((c) => c === explicit);
+    const allowed = Array.isArray(explicit) ? explicit : [explicit];
+    return !candidates.some((c) => allowed.indexOf(c) !== -1);
   }
 
   // An "All" selection is the default state for an include-all variable that

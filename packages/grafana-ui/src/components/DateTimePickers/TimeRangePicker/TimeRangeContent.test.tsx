@@ -61,7 +61,10 @@ function boundInput(name: 'From' | 'To', container?: HTMLElement) {
 }
 
 function expectBound(name: 'From' | 'To', date: string, time: string, container?: HTMLElement) {
-  expect(boundInput(name, container)).toHaveValue(`${date} ${time}`);
+  const root = container ? within(container) : screen;
+  const [hour, minute, second] = time.split(':');
+  expect(boundInput(name, container)).toHaveValue(date);
+  expect(root.getByRole('textbox', { name: `${name} time` })).toHaveValue(time);
 }
 
 function setup(initial: TimeRange = defaultTimeRange, timeZone = 'utc', hiResTimestamps?: { enabled: boolean }) {
@@ -118,8 +121,8 @@ describe('TimeRangeForm', () => {
     const { TimePicker } = selectors.components;
 
     expect(getByText('Apply time range')).toBeInTheDocument();
-    expect(boundInput('From')).toHaveAttribute('readonly');
-    expect(boundInput('To')).toHaveAttribute('readonly');
+    expect(boundInput('From')).not.toHaveAttribute('readonly');
+    expect(boundInput('To')).not.toHaveAttribute('readonly');
     expect(screen.getByTestId(TimePicker.calendar.label)).toBeInTheDocument();
   });
 
@@ -140,7 +143,7 @@ describe('TimeRangeForm', () => {
     expectBound('To', '2021-06-19', '23:59:00');
   });
 
-  it('toggles to Relative time with empty From and To dropdowns', async () => {
+  it('toggles to Relative time with empty From and To defaulting to now', async () => {
     const { TimePicker } = selectors.components;
     setup();
 
@@ -151,7 +154,29 @@ describe('TimeRangeForm', () => {
     expect(screen.queryByTestId(TimePicker.calendar.label)).not.toBeInTheDocument();
     expect(screen.getByTestId('relative-time-fields')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'From' })).toHaveValue('');
-    expect(screen.getByRole('combobox', { name: 'To' })).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: 'To' })).toHaveValue('now');
+  });
+
+  it('shows absolute dates when switching from a relative range', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-09-16T14:32:08.000Z'));
+    const relativeRange: TimeRange = {
+      from: dateTimeParse('now-30d', { timeZone: 'utc' }),
+      to: dateTimeParse('now', { timeZone: 'utc' }),
+      raw: {
+        from: 'now-30d',
+        to: 'now',
+      },
+    };
+    setup(relativeRange);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Absolute time' }));
+
+    expectBound('From', '2026-08-17', '14:32:08');
+    expectBound('To', '2026-09-16', '14:32:08');
+    expect(boundInput('From')).not.toHaveValue('now-30d');
+    expect(boundInput('To')).not.toHaveValue('now');
+    jest.useRealTimers();
   });
 
   it('applies a preset relative range from the dropdowns', async () => {
@@ -160,8 +185,7 @@ describe('TimeRangeForm', () => {
 
     await user.type(screen.getByRole('combobox', { name: 'From' }), 'now-5m');
     await user.keyboard('{Enter}');
-    await user.type(screen.getByRole('combobox', { name: 'To' }), 'now');
-    await user.keyboard('{Enter}');
+    expect(screen.getByRole('combobox', { name: 'To' })).toHaveValue('now');
     await user.click(screen.getByRole('button', { name: 'Apply time range' }));
 
     expect(mockOnApply).toHaveBeenCalled();
@@ -176,14 +200,13 @@ describe('TimeRangeForm', () => {
 
     await user.type(screen.getByRole('combobox', { name: 'From' }), 'now-45m');
     await user.keyboard('{Enter}');
-    await user.type(screen.getByRole('combobox', { name: 'To' }), 'now-5m');
-    await user.keyboard('{Enter}');
+    expect(screen.getByRole('combobox', { name: 'To' })).toHaveValue('now');
     await user.click(screen.getByRole('button', { name: 'Apply time range' }));
 
     expect(mockOnApply).toHaveBeenCalled();
     const applied = mockOnApply.mock.lastCall?.[0] as TimeRange;
     expect(applied.raw.from).toBe('now-45m');
-    expect(applied.raw.to).toBe('now-5m');
+    expect(applied.raw.to).toBe('now');
   });
 
   it('only allows now to be typed first in relative From and To', async () => {
@@ -367,8 +390,8 @@ describe('TimeRangeForm', () => {
           'America/New_York'
         );
 
-        expectBound('From', '2021-06-16', '20:00:00');
-        expectBound('To', '2021-06-19', '19:59:00');
+        expectBound('From', '16.06.2021', '20:00:00');
+        expectBound('To', '19.06.2021', '19:59:00');
       });
 
       describe('when common format dates are used', () => {
@@ -432,19 +455,21 @@ describe('TimeRangeForm', () => {
     expect(to).toHaveClass('react-calendar__tile--rangeEnd');
   });
 
-  it('shows from and to time wheels in the calendar', () => {
+  it('shows independent from and to time selects', () => {
     setup();
 
     expect(screen.getByTestId('calendar-time-picker')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Hour 00', pressed: true })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'From time' })).toHaveValue('00:00:00');
+    expect(screen.getByRole('textbox', { name: 'To time' })).toHaveValue('23:59:00');
   });
 
-  it('switches the time wheels to To after the from date is selected', async () => {
+  it('keeps from and to times independently editable after a from date is selected', async () => {
     const { getCalendarDayByLabelText } = setup();
 
     await user.click(getCalendarDayByLabelText('June 18, 2021'));
 
-    expect(screen.getByRole('button', { name: 'Hour 23', pressed: true })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'From time' })).toHaveValue('00:00:00');
+    expect(screen.getByRole('textbox', { name: 'To time' })).toHaveValue('23:59:00');
   });
 
   it('defaults from to 00:00:00 and to to 23:59:59 when dates are selected', async () => {
@@ -455,34 +480,54 @@ describe('TimeRangeForm', () => {
 
     expectBound('From', '2021-06-18', '00:00:00');
     expectBound('To', '2021-06-20', '23:59:59');
-    expect(screen.getByRole('button', { name: 'Hour 00', pressed: true })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Next month' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'From time' })).toHaveValue('00:00:00');
+    expect(screen.getByRole('textbox', { name: 'To time' })).toHaveValue('23:59:59');
+    expect(screen.getByRole('button', { name: 'Next month' })).toBeInTheDocument();
   });
 
-  it('collapses the calendar after a range is selected and keeps the to month', async () => {
+  it('keeps the calendar open after a range is selected', async () => {
     const { getCalendarDayByLabelText } = setup();
 
     await user.click(getCalendarDayByLabelText('June 18, 2021'));
     await user.click(screen.getByRole('button', { name: 'Next month' }));
     await user.click(getCalendarDayByLabelText('July 5, 2021'));
 
-    expect(screen.getByRole('button', { name: 'Calendar' })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('button', { name: 'Next month' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Calendar' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Next month' })).toBeInTheDocument();
+    expect(screen.getByText('July 2021')).toBeInTheDocument();
     expectBound('From', '2021-06-18', '00:00:00');
     expectBound('To', '2021-07-05', '23:59:59');
-
-    await user.click(screen.getByRole('button', { name: 'Calendar' }));
-
-    expect(screen.getByRole('button', { name: 'Calendar' })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('July 2021')).toBeInTheDocument();
   });
 
-  it('updates From time from the hour wheel', async () => {
+  it('updates From time from the hour select', async () => {
     setup();
 
-    await user.click(screen.getByRole('button', { name: 'Hour 15' }));
+    const fromTime = screen.getByRole('textbox', { name: 'From time' });
+    await user.click(fromTime);
+    await user.keyboard('{Home}15');
 
     expectBound('From', '2021-06-17', '15:00:00');
+  });
+
+  it('updates To time from the hour select without editing From', async () => {
+    setup();
+
+    const toTime = screen.getByRole('textbox', { name: 'To time' });
+    await user.click(toTime);
+    await user.keyboard('{Home}15');
+
+    expectBound('From', '2021-06-17', '00:00:00');
+    expectBound('To', '2021-06-19', '15:59:00');
+  });
+
+  it('updates From when the date field is typed', async () => {
+    setup();
+
+    const from = boundInput('From');
+    await user.clear(from);
+    await user.type(from, '2021-06-18');
+
+    expectBound('From', '2021-06-18', '00:00:00');
   });
 
   it('should copy time range to clipboard', async () => {
@@ -569,15 +614,31 @@ describe('TimeRangeForm', () => {
       };
       setup(hourRange, 'utc', { enabled: false });
 
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        'HiRes is off. Format sets time to the hour start.'
-      );
+      expect(screen.getByRole('alert')).toHaveTextContent('HiRes is off. Format sets time to the hour start.');
       expect(screen.getByRole('alert')).toHaveStyle({ background: '#fff' });
       expect(screen.getByRole('button', { name: 'Apply time range' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Format & Apply time range' })).not.toBeInTheDocument();
     });
 
-    it('disables calendar minute and second wheels', async () => {
+    it('snaps From to the hour start when the hour changes and HiRes is off', async () => {
+      const hourRange: TimeRange = {
+        from: dateTimeParse('2020-01-01 14:00:00', { timeZone: 'utc' }),
+        to: dateTimeParse('2020-01-03 15:59:59', { timeZone: 'utc' }),
+        raw: {
+          from: '2020-01-01 14:00:00',
+          to: '2020-01-03 15:59:59',
+        },
+      };
+      setup(hourRange, 'utc', { enabled: false });
+
+      const fromTime = screen.getByRole('textbox', { name: 'From time' });
+      await user.click(fromTime);
+      await user.keyboard('{Home}16');
+
+      expectBound('From', '2020-01-01', '16:00:00');
+    });
+
+    it('disables calendar minute and second selects', async () => {
       const hourRange: TimeRange = {
         from: dateTimeParse('2020-01-01 14:32:08', { timeZone: 'utc' }),
         to: dateTimeParse('2020-01-03 15:59:59', { timeZone: 'utc' }),
@@ -588,10 +649,93 @@ describe('TimeRangeForm', () => {
       };
       setup(hourRange, 'utc', { enabled: false });
 
-      expect(screen.getByRole('button', { name: 'Hour 15' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Min 32' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Sec 08' })).toBeDisabled();
-      expect(screen.getAllByLabelText('Disabled')).toHaveLength(2);
+      expect(screen.getByRole('textbox', { name: 'From time' })).toBeEnabled();
+      expect(screen.getByRole('textbox', { name: 'To time' })).toBeEnabled();
+      expect(screen.getByRole('textbox', { name: 'From time' })).toHaveAttribute(
+        'title',
+        'HiRes is off. Minutes and seconds are disabled.'
+      );
+      expect(screen.getAllByRole('button', { name: 'HiRes is off. Minutes and seconds are disabled.' })).toHaveLength(
+        2
+      );
+    });
+
+    it('applies HiRes hour rules as soon as From and To dates are edited', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-23T12:00:00.000Z'));
+      user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+      try {
+        const recentRange: TimeRange = {
+          from: dateTimeParse('2026-12-20 14:32:08', { timeZone: 'utc' }),
+          to: dateTimeParse('2026-12-22 15:45:12', { timeZone: 'utc' }),
+          raw: {
+            from: '2026-12-20 14:32:08',
+            to: '2026-12-22 15:45:12',
+          },
+        };
+        setup(recentRange, 'utc', { enabled: true });
+
+        expect(
+          screen.queryByRole('button', { name: 'HiRes is off. Minutes and seconds are disabled.' })
+        ).not.toBeInTheDocument();
+
+        const from = boundInput('From');
+        await user.clear(from);
+        await user.type(from, '2026-09-29');
+        const to = boundInput('To');
+        await user.clear(to);
+        await user.type(to, '2026-10-09');
+
+        expectBound('From', '2026-09-29', '14:00:00');
+        expectBound('To', '2026-10-09', '15:59:59');
+        expect(screen.getByRole('textbox', { name: 'From time' })).toHaveAttribute(
+          'title',
+          'HiRes is off. Minutes and seconds are disabled.'
+        );
+        expect(screen.getAllByRole('button', { name: 'HiRes is off. Minutes and seconds are disabled.' })).toHaveLength(
+          2
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('applies HiRes hour rules as soon as calendar dates are selected', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-23T12:00:00.000Z'));
+      user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+      try {
+        const recentRange: TimeRange = {
+          from: dateTimeParse('2026-12-20 14:32:08', { timeZone: 'utc' }),
+          to: dateTimeParse('2026-12-22 15:45:12', { timeZone: 'utc' }),
+          raw: {
+            from: '2026-12-20 14:32:08',
+            to: '2026-12-22 15:45:12',
+          },
+        };
+        const { getCalendarDayByLabelText } = setup(recentRange, 'utc', { enabled: true });
+
+        await user.click(screen.getByRole('button', { name: 'Previous month' }));
+        await user.click(screen.getByRole('button', { name: 'Previous month' }));
+        await user.click(screen.getByRole('button', { name: 'Previous month' }));
+        await user.click(getCalendarDayByLabelText('September 29, 2026'));
+        await user.click(screen.getByRole('button', { name: 'Next month' }));
+        await user.click(getCalendarDayByLabelText('October 9, 2026'));
+
+        expectBound('From', '2026-09-29', '00:00:00');
+        expectBound('To', '2026-10-09', '23:59:59');
+        expect(screen.getByRole('textbox', { name: 'From time' })).toHaveAttribute(
+          'title',
+          'HiRes is off. Minutes and seconds are disabled.'
+        );
+        expect(screen.getAllByRole('button', { name: 'HiRes is off. Minutes and seconds are disabled.' })).toHaveLength(
+          2
+        );
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('allows apply for hour-only absolute times', async () => {
@@ -641,9 +785,7 @@ describe('TimeRangeForm', () => {
       };
       setup(hourRange, 'utc', { enabled: false });
 
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        'HiRes is off. Format sets time to the hour start.'
-      );
+      expect(screen.getByRole('alert')).toHaveTextContent('HiRes is off. Format sets time to the hour start.');
       expect(screen.getByRole('button', { name: 'Apply time range' })).toBeInTheDocument();
     });
 
@@ -658,9 +800,7 @@ describe('TimeRangeForm', () => {
       };
       setup(hourRange, 'utc', { enabled: false });
 
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        'HiRes is off. Format sets time to the hour start.'
-      );
+      expect(screen.getByRole('alert')).toHaveTextContent('HiRes is off. Format sets time to the hour start.');
       expect(screen.getByRole('button', { name: 'Apply time range' })).toBeInTheDocument();
     });
 
@@ -675,9 +815,7 @@ describe('TimeRangeForm', () => {
       };
       setup(range, 'utc', { enabled: false });
 
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        'HiRes is off. Format sets time to the hour start.'
-      );
+      expect(screen.getByRole('alert')).toHaveTextContent('HiRes is off. Format sets time to the hour start.');
       expect(screen.getByRole('button', { name: 'Apply time range' })).toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'Apply time range' }));
@@ -699,9 +837,7 @@ describe('TimeRangeForm', () => {
       };
       setup(range, 'utc', { enabled: false });
 
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        'HiRes is off. Format sets time to the hour end.'
-      );
+      expect(screen.getByRole('alert')).toHaveTextContent('HiRes is off. Format sets time to the hour end.');
       expect(screen.getByRole('button', { name: 'Apply time range' })).toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'Apply time range' }));

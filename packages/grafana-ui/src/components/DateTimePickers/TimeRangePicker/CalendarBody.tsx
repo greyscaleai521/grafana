@@ -65,7 +65,10 @@ export function Body({
   ) : null;
 
   return (
-    <div ref={wrapRef} className={cx(styles.wrap, !isCalendarOpen && styles.collapsed, onToggleCalendar && styles.withToggle)}>
+    <div
+      ref={wrapRef}
+      className={cx(styles.wrap, !isCalendarOpen && styles.collapsed, onToggleCalendar && styles.withToggle)}
+    >
       <Calendar
         selectRange={true}
         next2Label={null}
@@ -118,7 +121,7 @@ export function inputToValue(
 }
 
 function useOnCalendarChange(
-  onChange: (from: DateTime, to: DateTime) => void,
+  onChange: (from: DateTime | string, to: DateTime | string) => void,
   from: DateTime,
   to: DateTime,
   timeZone?: TimeZone,
@@ -177,7 +180,11 @@ export function applyCalendarDate(
   return next;
 }
 
-export function snapCalendarDateTime(value: DateTime, timeZone: TimeZone | undefined, bound: 'start' | 'end'): DateTime {
+export function snapCalendarDateTime(
+  value: DateTime,
+  timeZone: TimeZone | undefined,
+  bound: 'start' | 'end'
+): DateTime {
   return dateTimeParse(snapAbsoluteTime(valueAsString(value, timeZone), timeZone, bound), {
     timeZone,
     format: commonFormat,

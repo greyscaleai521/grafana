@@ -1,4 +1,4 @@
-import { css, cx } from '@emotion/css';
+import { css } from '@emotion/css';
 import { useId, type ClipboardEvent, type KeyboardEvent } from 'react';
 
 import { type GrafanaTheme2 } from '@grafana/data';
@@ -9,7 +9,6 @@ import { useStyles2 } from '../../../themes/ThemeContext';
 import { Combobox } from '../../Combobox/Combobox';
 import { type ComboboxOption } from '../../Combobox/types';
 import { FieldValidationMessage } from '../../Forms/FieldValidationMessage';
-import { Input } from '../../Input/Input';
 
 export const RELATIVE_TIME_OPTIONS: Array<ComboboxOption<string>> = [
   'now',
@@ -76,12 +75,8 @@ interface Props {
   toInvalid?: boolean;
   fromError?: string;
   toError?: string;
-  readOnly?: boolean;
   onFromChange?: (value: string) => void;
   onToChange?: (value: string) => void;
-  onFromFocus?: () => void;
-  onToFocus?: () => void;
-  activeBound?: 'from' | 'to';
 }
 
 export function RelativeTimeFields({
@@ -91,91 +86,63 @@ export function RelativeTimeFields({
   toInvalid,
   fromError,
   toError,
-  readOnly = false,
   onFromChange,
   onToChange,
-  onFromFocus,
-  onToFocus,
-  activeBound,
 }: Props) {
   const styles = useStyles2(getStyles);
   const fromId = useId();
   const toId = useId();
 
   return (
-    <div className={styles.container} data-testid={readOnly ? 'absolute-time-fields' : 'relative-time-fields'}>
+    <div className={styles.container} data-testid="relative-time-fields">
       <label className={styles.label} htmlFor={fromId}>
         {t('time-picker.range-content.from-input', 'From')}
       </label>
       <div className={styles.control}>
-        {readOnly ? (
-          <Input
+        <div onKeyDownCapture={guardNowKeyDown} onPasteCapture={guardNowPaste}>
+          <Combobox
             id={fromId}
-            value={from}
-            readOnly
+            options={RELATIVE_TIME_OPTIONS}
+            value={from || null}
+            createCustomValue
+            isClearable
             invalid={fromInvalid}
-            className={cx(activeBound === 'from' && styles.active)}
+            placeholder={t('time-picker.relative.placeholder', 'now-5m')}
             data-testid={selectors.components.TimePicker.fromField}
-            onFocus={onFromFocus}
+            onChange={(option) => {
+              const next = option?.value ?? '';
+              if (next && !isAllowedNowInput(next)) {
+                return;
+              }
+              onFromChange?.(next);
+            }}
           />
-        ) : (
-          <div onKeyDownCapture={guardNowKeyDown} onPasteCapture={guardNowPaste}>
-            <Combobox
-              id={fromId}
-              options={RELATIVE_TIME_OPTIONS}
-              value={from || null}
-              createCustomValue
-              isClearable
-              invalid={fromInvalid}
-              placeholder={t('time-picker.relative.placeholder', 'now-5m')}
-              data-testid={selectors.components.TimePicker.fromField}
-              onChange={(option) => {
-                const next = option?.value ?? '';
-                if (next && !isAllowedNowInput(next)) {
-                  return;
-                }
-                onFromChange?.(next);
-              }}
-            />
-          </div>
-        )}
+        </div>
         {fromInvalid && fromError && <FieldValidationMessage>{fromError}</FieldValidationMessage>}
       </div>
       <label className={styles.label} htmlFor={toId}>
         {t('time-picker.range-content.to-input', 'To')}
       </label>
       <div className={styles.control}>
-        {readOnly ? (
-          <Input
+        <div onKeyDownCapture={guardNowKeyDown} onPasteCapture={guardNowPaste}>
+          <Combobox
             id={toId}
-            value={to}
-            readOnly
+            options={RELATIVE_TIME_OPTIONS}
+            value={to || null}
+            createCustomValue
+            isClearable
             invalid={toInvalid}
-            className={cx(activeBound === 'to' && styles.active)}
+            placeholder={t('time-picker.relative.placeholder-to', 'now')}
             data-testid={selectors.components.TimePicker.toField}
-            onFocus={onToFocus}
+            onChange={(option) => {
+              const next = option?.value ?? '';
+              if (next && !isAllowedNowInput(next)) {
+                return;
+              }
+              onToChange?.(next);
+            }}
           />
-        ) : (
-          <div onKeyDownCapture={guardNowKeyDown} onPasteCapture={guardNowPaste}>
-            <Combobox
-              id={toId}
-              options={RELATIVE_TIME_OPTIONS}
-              value={to || null}
-              createCustomValue
-              isClearable
-              invalid={toInvalid}
-              placeholder={t('time-picker.relative.placeholder-to', 'now')}
-              data-testid={selectors.components.TimePicker.toField}
-              onChange={(option) => {
-                const next = option?.value ?? '';
-                if (next && !isAllowedNowInput(next)) {
-                  return;
-                }
-                onToChange?.(next);
-              }}
-            />
-          </div>
-        )}
+        </div>
         {toInvalid && toError && <FieldValidationMessage>{toError}</FieldValidationMessage>}
       </div>
     </div>
@@ -183,8 +150,6 @@ export function RelativeTimeFields({
 }
 
 function getStyles(theme: GrafanaTheme2) {
-  const orange = theme.v1.palette.orange;
-
   return {
     container: css({
       display: 'grid',
@@ -203,13 +168,8 @@ function getStyles(theme: GrafanaTheme2) {
     }),
     control: css({
       minWidth: 0,
-    }),
-    active: css({
       input: {
-        borderColor: orange,
-      },
-      '&:hover input': {
-        borderColor: orange,
+        textAlign: 'center',
       },
     }),
   };

@@ -45,6 +45,7 @@ interface Props {
   hideQuickRanges?: boolean;
   widthOverride?: number;
   weekStart?: WeekStart;
+  onDraftHiResChange?: (enabled: boolean | undefined) => void;
 }
 
 export interface PropsWithScreenSize extends Props {
@@ -71,6 +72,7 @@ export const TimePickerContentWithScreenSize = (props: PropsWithScreenSize) => {
     hideTimeZone,
     onChangeTimeZone,
     onChangeFiscalYearStartMonth,
+    onDraftHiResChange,
   } = props;
   const isHistoryEmpty = !history?.length;
   const isContainerTall =
@@ -116,7 +118,9 @@ export const TimePickerContentWithScreenSize = (props: PropsWithScreenSize) => {
               />
             </div>
             <div className={styles.scrollContent}>
-              {!isFullscreen && <NarrowScreenForm {...props} historyOptions={historyOptions} />}
+              {!isFullscreen && (
+                <NarrowScreenForm {...props} historyOptions={historyOptions} onDraftHiResChange={onDraftHiResChange} />
+              )}
               {!hideQuickRanges && (
                 <TimeRangeList options={filteredQuickOptions} onChange={onChangeTimeOption} value={timeOption} />
               )}
@@ -125,7 +129,7 @@ export const TimePickerContentWithScreenSize = (props: PropsWithScreenSize) => {
         )}
         {isFullscreen && (
           <div className={styles.leftSide}>
-            <FullScreenForm {...props} historyOptions={historyOptions} />
+            <FullScreenForm {...props} historyOptions={historyOptions} onDraftHiResChange={onDraftHiResChange} />
           </div>
         )}
       </div>
@@ -190,6 +194,7 @@ const NarrowScreenForm = (props: FormProps) => {
               isFullscreen={false}
               onError={onError}
               weekStart={weekStart}
+              onDraftHiResChange={props.onDraftHiResChange}
             />
           </div>
           {showHistory && (
@@ -225,6 +230,7 @@ const FullScreenForm = (props: FormProps) => {
           isReversed={isReversed}
           onError={onError}
           weekStart={weekStart}
+          onDraftHiResChange={props.onDraftHiResChange}
         />
       </div>
       {props.showHistory && (
@@ -296,7 +302,7 @@ const getStyles = (
   container: css({
     background: theme.colors.background.elevated,
     boxShadow: theme.shadows.z3,
-    width: `${isFullscreen ? '546px' : '262px'}`,
+    width: `${isFullscreen ? '620px' : '280px'}`,
     maxWidth: '100%',
     overflowX: 'hidden',
     borderRadius: theme.shape.radius.default,
@@ -315,13 +321,13 @@ const getStyles = (
     display: 'flex',
     flexDirection: 'column',
     borderRight: `${isReversed ? 'none' : `1px solid ${theme.colors.border.weak}`}`,
-    width: `${!hideQuickRanges ? '60%' : '100%'}`,
+    width: `${!hideQuickRanges ? '64%' : '100%'}`,
     overflow: 'auto',
     scrollbarWidth: 'thin',
     order: isReversed ? 1 : 0,
   }),
   rightSide: css({
-    width: `${isFullscreen ? '40%' : '100%'}; !important`,
+    width: `${isFullscreen ? '36%' : '100%'}; !important`,
     borderRight: isReversed ? `1px solid ${theme.colors.border.weak}` : 'none',
     display: 'flex',
     flexDirection: 'column',
@@ -372,7 +378,7 @@ const getFullScreenStyles = (theme: GrafanaTheme2, hideQuickRanges?: boolean) =>
   container: css({
     paddingTop: '9px',
     paddingLeft: '11px',
-    paddingRight: !hideQuickRanges ? '20%' : '11px',
+    paddingRight: '11px',
   }),
   title: css({
     display: 'flex',

@@ -2,11 +2,14 @@ import { css, cx } from '@emotion/css';
 import { useCallback, useEffect, useState } from 'react';
 
 import {
+  dateMath,
   type DateTime,
+  dateTimeFormat,
   dateTimeParse,
   type GrafanaTheme2,
   HIRES_TIMESTAMPS_DEFAULT_THRESHOLD_DAYS,
   rangeUtil,
+  resolveHiResTimestampsEnabled,
   type RawTimeRange,
   type TimeRange,
   type TimeZone,
@@ -46,6 +49,7 @@ interface Props {
   isReversed?: boolean;
   onError?: (error?: string) => void;
   weekStart?: WeekStart;
+  onDraftHiResChange?: (enabled: boolean | undefined) => void;
 }
 
 interface InputState {
@@ -58,8 +62,7 @@ interface InputState {
 const ERROR_MESSAGES = {
   default: () => t('time-picker.range-content.default-error', 'Please enter a past date or "{{now}}"', { now: 'now' }),
   range: () => t('time-picker.range-content.range-error', '"From" can\'t be after "To"'),
-  hiResFrom: () =>
-    t('time-picker.range-content.hires-from-error', 'HiRes is off. Format sets time to the hour start.'),
+  hiResFrom: () => t('time-picker.range-content.hires-from-error', 'HiRes is off. Format sets time to the hour start.'),
   hiResTo: () => t('time-picker.range-content.hires-to-error', 'HiRes is off. Format sets time to the hour end.'),
   relativeNow: () => t('time-picker.range-content.relative-now-error', 'Must start with now'),
 };
@@ -80,6 +83,7 @@ export const TimeRangeContent = (props: Props) => {
     fiscalYearStartMonth,
     onError,
     weekStart,
+    onDraftHiResChange,
   } = props;
   const hiResTimestamps = useHiResTimestamps();
   const enforceHiResTimestamps = Boolean(hiResTimestamps);
@@ -143,9 +147,7 @@ export const TimeRangeContent = (props: Props) => {
 
       const raw: RawTimeRange = { from: nextFrom.value, to: nextTo.value };
       onApplyFromProps(
-        applyHourBoundaryMillis(
-          rangeUtil.convertRawToRange(raw, timeZone, fiscalYearStartMonth, commonFormat)
-        )
+        applyHourBoundaryMillis(rangeUtil.convertRawToRange(raw, timeZone, fiscalYearStartMonth, commonFormat))
       );
       return true;
     },
@@ -191,8 +193,7 @@ export const TimeRangeContent = (props: Props) => {
     setTo(nextTo);
 
     if (nextFrom.invalid || nextTo.invalid) {
-      const hasOtherErrors =
-        (nextFrom.invalid && !nextFrom.hiResInvalid) || (nextTo.invalid && !nextTo.hiResInvalid);
+      const hasOtherErrors = (nextFrom.invalid && !nextFrom.hiResInvalid) || (nextTo.invalid && !nextTo.hiResInvalid);
       if (!hasOtherErrors && (nextFrom.hiResInvalid || nextTo.hiResInvalid)) {
         applySnappedRange(from.value, to.value);
       }
@@ -224,16 +225,34 @@ export const TimeRangeContent = (props: Props) => {
     setRelativeFromError('');
     setRelativeToError('');
     if (next === 'relative') {
-      setRelativeFrom('');
-      setRelativeTo('');
+      setRelativeFrom(rawRelativeValue(value.raw.from));
+      setRelativeTo(rawRelativeValue(value.raw.to) || 'now');
     }
   };
 
+  const applyDraftHiResRules = useCallback(
+    (from: DateTime | string, to: DateTime | string): [DateTime | string, DateTime | string] => {
+      if (!enforceHiResTimestamps) {
+        return [from, to];
+      }
+
+      const fromString = draftBoundString(from, timeZone);
+      const toString = draftBoundString(to, timeZone);
+      if (!shouldBlockHiResMinutes(fromString, toString, timeZone, fiscalYearStartMonth, thresholdDays)) {
+        return [from, to];
+      }
+
+      return [snapAbsoluteTime(fromString, timeZone, 'start'), snapAbsoluteTime(toString, timeZone, 'end')];
+    },
+    [enforceHiResTimestamps, fiscalYearStartMonth, thresholdDays, timeZone]
+  );
+
   const onChange = useCallback(
     (from: DateTime | string, to: DateTime | string) => {
+      const [nextFrom, nextTo] = applyDraftHiResRules(from, to);
       const [fromValue, toValue] = valueToState(
-        from,
-        to,
+        nextFrom,
+        nextTo,
         timeZone,
         fiscalYearStartMonth,
         enforceHiResTimestamps,
@@ -242,13 +261,61 @@ export const TimeRangeContent = (props: Props) => {
       setFrom(fromValue);
       setTo(toValue);
     },
-    [enforceHiResTimestamps, fiscalYearStartMonth, thresholdDays, timeZone]
+    [applyDraftHiResRules, enforceHiResTimestamps, fiscalYearStartMonth, thresholdDays, timeZone]
   );
 
   const hourOnly =
     enforceHiResTimestamps &&
     shouldBlockHiResMinutes(from.value, to.value, timeZone, fiscalYearStartMonth, thresholdDays);
   const showUtcHourNote = hourOnly && hasFractionalHourOffset(timeZone);
+
+  useEffect(() => {
+    if (!onDraftHiResChange || !enforceHiResTimestamps) {
+      return;
+    }
+
+    if (mode === 'relative') {
+      const nextFrom = relativeFrom.trim();
+      const nextTo = relativeTo.trim();
+      if (!startsWithNow(nextFrom) || !startsWithNow(nextTo)) {
+        return;
+      }
+
+      const range = rangeUtil.convertRawToRange(
+        { from: nextFrom, to: nextTo },
+        timeZone,
+        fiscalYearStartMonth,
+        commonFormat
+      );
+      if (!range.from.isValid() || !range.to.isValid()) {
+        return;
+      }
+
+      onDraftHiResChange(resolveHiResTimestampsEnabled(range, Date.now(), thresholdDays));
+      return;
+    }
+
+    if (!isValid(from.value, false, timeZone) || !isValid(to.value, true, timeZone)) {
+      return;
+    }
+
+    onDraftHiResChange(!shouldBlockHiResMinutes(from.value, to.value, timeZone, fiscalYearStartMonth, thresholdDays));
+  }, [
+    enforceHiResTimestamps,
+    fiscalYearStartMonth,
+    from.value,
+    mode,
+    onDraftHiResChange,
+    relativeFrom,
+    relativeTo,
+    thresholdDays,
+    timeZone,
+    to.value,
+  ]);
+
+  useEffect(() => {
+    return () => onDraftHiResChange?.(undefined);
+  }, [onDraftHiResChange]);
 
   const onCopy = () => {
     const rawSource: RawTimeRange = value.raw;
@@ -269,9 +336,10 @@ export const TimeRangeContent = (props: Props) => {
       return;
     }
 
+    const [nextFrom, nextTo] = applyDraftHiResRules(range.from, range.to);
     const [fromValue, toValue] = valueToState(
-      range.from,
-      range.to,
+      nextFrom,
+      nextTo,
       timeZone,
       fiscalYearStartMonth,
       enforceHiResTimestamps,
@@ -302,7 +370,11 @@ export const TimeRangeContent = (props: Props) => {
 
   return (
     <div>
-      <div className={style.modeToggle} role="tablist" aria-label={t('time-picker.range-content.mode', 'Time input mode')}>
+      <div
+        className={style.modeToggle}
+        role="tablist"
+        aria-label={t('time-picker.range-content.mode', 'Time input mode')}
+      >
         <button
           type="button"
           role="tab"
@@ -348,6 +420,10 @@ export const TimeRangeContent = (props: Props) => {
               isFullscreen={isFullscreen}
               from={dateTimeParse(from.value, { timeZone, format: commonFormat })}
               to={dateTimeParse(to.value, { timeZone, format: commonFormat })}
+              fromValue={from.value}
+              toValue={to.value}
+              fromInvalid={from.invalid && !from.hiResInvalid}
+              toInvalid={to.invalid && !to.hiResInvalid}
               onApply={onApply}
               onClose={() => {}}
               onChange={onChange}
@@ -419,6 +495,20 @@ function isRangeInvalid(from: string, to: string, timezone?: string): boolean {
   return !valid;
 }
 
+function draftBoundString(value: DateTime | string, timeZone?: TimeZone): string {
+  return typeof value === 'string' ? value : valueAsString(value, timeZone);
+}
+
+function absoluteDisplayValue(raw: DateTime | string, roundUp: boolean, timeZone?: TimeZone): string {
+  const asString = valueAsString(raw, timeZone);
+  if (!dateMath.isMathString(asString)) {
+    return asString;
+  }
+
+  const parsed = dateTimeParse(asString, { timeZone, roundUp });
+  return parsed.isValid() ? dateTimeFormat(parsed, { timeZone, format: commonFormat }) : asString;
+}
+
 function valueToState(
   rawFrom: DateTime | string,
   rawTo: DateTime | string,
@@ -427,8 +517,8 @@ function valueToState(
   enforceHiResTimestamps = false,
   thresholdDays = HIRES_TIMESTAMPS_DEFAULT_THRESHOLD_DAYS
 ): [InputState, InputState] {
-  const fromValue = valueAsString(rawFrom, timeZone);
-  const toValue = valueAsString(rawTo, timeZone);
+  const fromValue = absoluteDisplayValue(rawFrom, false, timeZone);
+  const toValue = absoluteDisplayValue(rawTo, true, timeZone);
   const fromInvalid = !isValid(fromValue, false, timeZone);
   const toInvalid = !isValid(toValue, true, timeZone);
   // If "To" is invalid, we should not check the range anyways

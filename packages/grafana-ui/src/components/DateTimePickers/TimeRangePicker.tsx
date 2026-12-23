@@ -83,6 +83,7 @@ export interface State {
  */
 export function TimeRangePicker(props: TimeRangePickerProps) {
   const [isOpen, setOpen] = useState(false);
+  const [draftHiResEnabled, setDraftHiResEnabled] = useState<boolean | undefined>();
 
   const {
     value,
@@ -131,7 +132,14 @@ export function TimeRangePicker(props: TimeRangePickerProps) {
 
   const onClose = () => {
     setOpen(false);
+    setDraftHiResEnabled(undefined);
   };
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDraftHiResEnabled(undefined);
+    }
+  }, [isOpen]);
 
   const overlayRef = createRef<HTMLElement>();
   const buttonRef = createRef<HTMLElement>();
@@ -160,6 +168,8 @@ export function TimeRangePicker(props: TimeRangePickerProps) {
   const currentTimeRange = formattedRange(value, timeZone, quickRanges);
   const hiResTimestamps = useHiResTimestamps();
   const thresholdDays = hiResTimestamps?.thresholdDays ?? HIRES_TIMESTAMPS_DEFAULT_THRESHOLD_DAYS;
+  const hiResClockEnabled =
+    isOpen && draftHiResEnabled !== undefined ? draftHiResEnabled : Boolean(hiResTimestamps?.enabled);
   const hiResTimestampsLabel = t(
     'time-picker.range-picker.hires-timestamps',
     'Minute and second precision for time is only available when the range is 24 hours or less, or both From and To are within {{thresholdDays}} days of now. An orange clock means it is on.',
@@ -211,7 +221,8 @@ export function TimeRangePicker(props: TimeRangePickerProps) {
               <Tooltip content={hiResTimestampsLabel} placement="bottom">
                 <span
                   data-testid={selectors.components.TimePicker.hiResTimestamps}
-                  className={hiResTimestamps.enabled ? styles.hiResOn : styles.hiResOff}
+                  data-hires={hiResClockEnabled ? 'on' : 'off'}
+                  className={hiResClockEnabled ? styles.hiResOn : styles.hiResOff}
                 >
                   <Icon name={timePickerIcon} size="lg" />
                 </span>
@@ -246,6 +257,7 @@ export function TimeRangePicker(props: TimeRangePickerProps) {
                 hideQuickRanges={hideQuickRanges}
                 onError={onError}
                 weekStart={weekStart}
+                onDraftHiResChange={setDraftHiResEnabled}
               />
             </section>
           </FocusScope>

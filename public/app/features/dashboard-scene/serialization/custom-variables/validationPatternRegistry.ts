@@ -17,9 +17,9 @@
  *     category non-default filter counter.
  *       { key: 'filterDefaultValues', value: ['All', 'Production', ...] }
  *   - `defaultValuesByName` (F4): per-variable default that replaces the shared
- *     default set for that variable. A variable at any other value, including
- *     All / `$__all`, counts toward the counter.
- *       { key: 'filterDefaultValuesByName', value: { <variableName>: '<value>' } }
+ *     default set for that variable. A string or a list of strings. A variable
+ *     at any other value, including All / `$__all`, counts toward the counter.
+ *       { key: 'filterDefaultValuesByName', value: { <variableName>: '<value>' | ['<value>'] } }
  *
  * All are sent either proactively (on iframe load) or in response to our
  *   { key: 'requestValidationPatterns' }
@@ -30,6 +30,8 @@
  */
 
 type PatternMap = Record<string, string>;
+/** One default, or several values that all count as unchanged for that variable. */
+export type DefaultValuesByName = Record<string, string | string[]>;
 
 export interface ValidationConfig {
   /** Per-variable value-format patterns, validated on commit (blur/Enter). */
@@ -47,9 +49,10 @@ export interface ValidationConfig {
   defaultValues: string[];
   /**
    * F4 — per-variable (by name) default that replaces the shared default set
-   * (e.g. `{ Mode: 'Production' }`). Only this value is unchanged; All counts.
+   * (e.g. `{ Mode: 'Production', BgSignalResolution: ['minute', 'hour', 'day'] }`).
+   * Only these values are unchanged; All counts.
    */
-  defaultValuesByName: PatternMap;
+  defaultValuesByName: DefaultValuesByName;
 }
 
 // A single cached snapshot object; its reference only changes when data changes
@@ -90,7 +93,7 @@ function setDefaultValues(next: string[]) {
   emit();
 }
 
-function setDefaultValuesByName(next: PatternMap) {
+function setDefaultValuesByName(next: DefaultValuesByName) {
   config = { ...config, defaultValuesByName: next ?? {} };
   emit();
 }

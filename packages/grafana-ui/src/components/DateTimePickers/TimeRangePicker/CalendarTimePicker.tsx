@@ -1,14 +1,22 @@
 import { css, cx } from '@emotion/css';
-import { useEffect, useRef, type ReactNode } from 'react';
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
-import { type DateTime, type GrafanaTheme2 } from '@grafana/data';
+import { type DateTime, type GrafanaTheme2, systemDateFormats } from '@grafana/data';
+import { selectors } from '@grafana/e2e-selectors';
 import { t } from '@grafana/i18n';
 
 import { useStyles2 } from '../../../themes/ThemeContext';
-import { Icon } from '../../Icon/Icon';
-import { Tooltip } from '../../Tooltip/Tooltip';
-
-import { RelativeTimeFields } from './RelativeTimeFields';
+import { IconButton } from '../../IconButton/IconButton';
+import { Input } from '../../Input/Input';
+import { commonFormat } from '../commonFormat';
 
 export type CalendarTimeBound = 'from' | 'to';
 
@@ -21,225 +29,359 @@ export interface TimeOfDayParts {
 interface Props {
   from: DateTime;
   to: DateTime;
-  activeBound: CalendarTimeBound;
+  fromValue: string;
+  toValue: string;
+  fromInvalid?: boolean;
+  toInvalid?: boolean;
   hourOnly?: boolean;
   calendar?: ReactNode;
-  onActiveBoundChange: (bound: CalendarTimeBound) => void;
-  onTimeChange: (next: TimeOfDayParts) => void;
+  onFromValueChange: (value: string) => void;
+  onToValueChange: (value: string) => void;
+  onTimeChange: (bound: CalendarTimeBound, next: TimeOfDayParts) => void;
 }
-
-const HOURS = Array.from({ length: 24 }, (_, index) => index);
-const MINUTES_SECONDS = Array.from({ length: 60 }, (_, index) => index);
-const ITEM_HEIGHT = 28;
-const VISIBLE_ITEMS = 5;
 
 export function CalendarTimePicker({
   from,
   to,
-  activeBound,
+  fromValue,
+  toValue,
+  fromInvalid,
+  toInvalid,
   hourOnly = false,
   calendar,
-  onActiveBoundChange,
+  onFromValueChange,
+  onToValueChange,
   onTimeChange,
 }: Props) {
   const styles = useStyles2(getStyles);
-  const active = activeBound === 'from' ? from : to;
-  const parts = timeParts(active);
 
   return (
     <div className={styles.container} data-testid="calendar-time-picker">
-      <RelativeTimeFields
-        from={`${formatDate(from)} ${formatTime(from)}`}
-        to={`${formatDate(to)} ${formatTime(to)}`}
-        readOnly
-        activeBound={activeBound}
-        onFromFocus={() => onActiveBoundChange('from')}
-        onToFocus={() => onActiveBoundChange('to')}
-      />
-      {calendar}
-      <div className={styles.wheels}>
-        <div className={styles.highlight} />
-        <TimeWheel
-          label={t('time-picker.calendar.hour', 'Hour')}
-          values={HOURS}
-          value={parts.hour}
-          onChange={(hour) => onTimeChange({ ...parts, hour })}
+      <div className={cx(styles.fields, hourOnly && styles.fieldsHourOnly)} data-testid="absolute-time-fields">
+        <BoundEditor
+          bound="from"
+          value={from}
+          textValue={fromValue}
+          invalid={fromInvalid}
+          hourOnly={hourOnly}
+          onTextChange={onFromValueChange}
+          onTimeChange={onTimeChange}
         />
-        <TimeWheel
-          label={t('time-picker.calendar.minute', 'Min')}
-          values={MINUTES_SECONDS}
-          value={parts.minute}
-          disabled={hourOnly}
-          onChange={(minute) => onTimeChange({ ...parts, minute })}
-        />
-        <TimeWheel
-          label={t('time-picker.calendar.second', 'Sec')}
-          values={MINUTES_SECONDS}
-          value={parts.second}
-          disabled={hourOnly}
-          onChange={(second) => onTimeChange({ ...parts, second })}
+        <BoundEditor
+          bound="to"
+          value={to}
+          textValue={toValue}
+          invalid={toInvalid}
+          hourOnly={hourOnly}
+          onTextChange={onToValueChange}
+          onTimeChange={onTimeChange}
         />
       </div>
+      {calendar}
     </div>
   );
 }
 
-interface TimeWheelProps {
-  label: string;
-  values: number[];
-  value: number;
-  disabled?: boolean;
-  onChange: (value: number) => void;
+interface BoundEditorProps {
+  bound: CalendarTimeBound;
+  value: DateTime;
+  textValue: string;
+  invalid?: boolean;
+  hourOnly: boolean;
+  onTextChange: (value: string) => void;
+  onTimeChange: (bound: CalendarTimeBound, next: TimeOfDayParts) => void;
 }
 
-function TimeWheel({ label, values, value, disabled, onChange }: TimeWheelProps) {
+function BoundEditor({ bound, value, textValue, invalid, hourOnly, onTextChange, onTimeChange }: BoundEditorProps) {
   const styles = useStyles2(getStyles);
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const valueRef = useRef(value);
-  const onChangeRef = useRef(onChange);
-  const isProgrammaticScroll = useRef(false);
-  const isUserScroll = useRef(false);
-  const userScrollTimeout = useRef<ReturnType<typeof setTimeout>>();
-  const wheelDelta = useRef(0);
-  const unit = label.toLowerCase();
+  const inputId = useId();
+  const parts = timeParts(value, textValue);
+  const boundLabel =
+    bound === 'from'
+      ? t('time-picker.range-content.from-input', 'From')
+      : t('time-picker.range-content.to-input', 'To');
+  const lockedHint = t('time-picker.calendar.hires-locked', 'HiRes is off. Minutes and seconds are disabled.');
+  const fieldTestId =
+    bound === 'from' ? selectors.components.TimePicker.fromField : selectors.components.TimePicker.toField;
+  const formattedDate = datePart(value, textValue);
+  const [draftDate, setDraftDate] = useState<string | null>(null);
+  const dateValue = draftDate ?? formattedDate;
 
-  valueRef.current = value;
-  onChangeRef.current = onChange;
+  return (
+    <div className={styles.bound} data-testid={`calendar-time-${bound}`}>
+      <label className={styles.label} htmlFor={inputId}>
+        {boundLabel}
+      </label>
+      <Input
+        id={inputId}
+        className={styles.dateField}
+        value={dateValue}
+        invalid={invalid}
+        placeholder={dateFormat()}
+        data-testid={fieldTestId}
+        onFocus={() => setDraftDate(formattedDate)}
+        onBlur={() => setDraftDate(null)}
+        onChange={(event) => {
+          const nextDate = event.currentTarget.value;
+          setDraftDate(nextDate);
+          onTextChange(joinDateAndTime(nextDate, parts));
+        }}
+      />
+      <TimeMaskInput
+        label={t('time-picker.calendar.bound-time', '{{bound}} time', { bound: boundLabel })}
+        parts={parts}
+        hourOnly={hourOnly}
+        lockedHint={lockedHint}
+        onChange={(next) => onTimeChange(bound, next)}
+      />
+      {hourOnly ? <IconButton name="info-circle" size="sm" tooltip={lockedHint} /> : null}
+    </div>
+  );
+}
 
-  const snapTo = (next: number, behavior: ScrollBehavior = 'auto') => {
-    const node = scrollerRef.current;
-    if (!node) {
+interface TimeMaskInputProps {
+  label: string;
+  parts: TimeOfDayParts;
+  hourOnly: boolean;
+  lockedHint: string;
+  onChange: (next: TimeOfDayParts) => void;
+}
+
+function TimeMaskInput({ label, parts, hourOnly, lockedHint, onChange }: TimeMaskInputProps) {
+  const styles = useStyles2(getStyles);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const committed = digitsFromParts(parts);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [cursor, setCursor] = useState(0);
+  const digits = draft ?? committed;
+  const maxDigit = hourOnly ? 2 : 6;
+
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input || document.activeElement !== input) {
       return;
     }
-    const top = next * ITEM_HEIGHT;
-    if (Math.abs(node.scrollTop - top) < 1) {
-      return;
+    const caret = digitToCaret(Math.min(cursor, maxDigit));
+    input.setSelectionRange(caret, caret);
+  }, [cursor, digits, maxDigit]);
+
+  const commitDigits = (nextDigits: string) => {
+    const normalized = normalizeDigits(nextDigits, hourOnly ? parts : undefined);
+    setDraft(normalized);
+    const next = partsFromDigits(normalized);
+    if (next.hour !== parts.hour || next.minute !== parts.minute || next.second !== parts.second) {
+      onChange(next);
     }
-    isProgrammaticScroll.current = true;
-    node.scrollTo({ top, behavior });
-    requestAnimationFrame(() => {
-      isProgrammaticScroll.current = false;
-    });
   };
 
-  const commitIndex = (index: number) => {
-    const next = values[Math.max(0, Math.min(values.length - 1, index))];
-    if (next !== valueRef.current) {
-      onChangeRef.current(next);
-    }
-    snapTo(next);
+  const moveCursor = (next: number) => {
+    setCursor(Math.max(0, Math.min(maxDigit, next)));
   };
 
-  useEffect(() => {
-    if (!isUserScroll.current) {
-      snapTo(value);
-    }
-  }, [value]);
-
-  useEffect(() => {
-    const node = scrollerRef.current;
-    if (!node || disabled) {
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Tab' || event.key === 'Escape') {
       return;
     }
 
-    const onWheel = (event: WheelEvent) => {
+    if (event.key >= '0' && event.key <= '9') {
       event.preventDefault();
-      event.stopPropagation();
-      wheelDelta.current += event.deltaY;
-      if (Math.abs(wheelDelta.current) < ITEM_HEIGHT) {
+      if (cursor >= maxDigit) {
         return;
       }
-      const direction = Math.sign(wheelDelta.current);
-      wheelDelta.current = 0;
-      commitIndex(valueRef.current + direction);
-    };
-
-    node.addEventListener('wheel', onWheel, { passive: false });
-    return () => {
-      node.removeEventListener('wheel', onWheel);
-      clearTimeout(userScrollTimeout.current);
-    };
-  }, [disabled, values]);
-
-  const onScroll = () => {
-    if (disabled || isProgrammaticScroll.current) {
+      const nextDigits = replaceDigit(digits, cursor, event.key);
+      commitDigits(nextDigits);
+      moveCursor(cursor + 1);
       return;
     }
 
-    isUserScroll.current = true;
-    const node = scrollerRef.current;
-    if (!node) {
+    if (event.key === 'Backspace') {
+      event.preventDefault();
+      if (cursor === 0) {
+        return;
+      }
+      const target = cursor - 1;
+      commitDigits(replaceDigit(digits, target, '0'));
+      moveCursor(target);
       return;
     }
 
-    const next = values[Math.max(0, Math.min(values.length - 1, Math.round(node.scrollTop / ITEM_HEIGHT)))];
-    if (next !== valueRef.current) {
-      onChangeRef.current(next);
+    if (event.key === 'Delete') {
+      event.preventDefault();
+      if (cursor >= maxDigit) {
+        return;
+      }
+      commitDigits(replaceDigit(digits, cursor, '0'));
+      return;
     }
 
-    clearTimeout(userScrollTimeout.current);
-    userScrollTimeout.current = setTimeout(() => {
-      isUserScroll.current = false;
-      snapTo(next, 'smooth');
-    }, 80);
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      moveCursor(cursor - 1);
+      return;
+    }
+
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      moveCursor(cursor + 1);
+      return;
+    }
+
+    if (event.key === 'Home') {
+      event.preventDefault();
+      moveCursor(0);
+      return;
+    }
+
+    if (event.key === 'End') {
+      event.preventDefault();
+      moveCursor(maxDigit);
+      return;
+    }
+
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+    }
+  };
+
+  const syncCursorFromInput = () => {
+    const caret = inputRef.current?.selectionStart ?? 0;
+    moveCursor(caretToDigit(caret));
+  };
+
+  const onPaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    event.preventDefault();
+    const pasted = event.clipboardData.getData('text').replace(/\D/g, '');
+    if (!pasted) {
+      return;
+    }
+    const nextDigits = (pasted + digits.slice(pasted.length)).slice(0, 6).padEnd(6, '0');
+    commitDigits(nextDigits);
+    moveCursor(Math.min(maxDigit, pasted.length));
   };
 
   return (
-    <div className={cx(styles.wheel, disabled && styles.wheelDisabled)} aria-disabled={disabled || undefined}>
-      <div className={styles.wheelLabel}>
-        <span>{label}</span>
-        {disabled && (
-          <Tooltip content={t('time-picker.calendar.wheel-disabled', 'Disabled')}>
-            <span className={styles.wheelInfo} aria-label={t('time-picker.calendar.wheel-disabled', 'Disabled')}>
-              <Icon name="info-circle" size="sm" />
-            </span>
-          </Tooltip>
-        )}
-      </div>
-      <div
-        ref={scrollerRef}
-        className={cx(styles.scroller, disabled && styles.scrollerDisabled)}
-        data-testid={`calendar-time-wheel-${unit}`}
-        onScroll={disabled ? undefined : onScroll}
-      >
-        <div className={styles.spacer} />
-        {values.map((item) => (
-          <button
-            key={item}
-            type="button"
-            className={cx(styles.item, item === value && styles.itemSelected)}
-            aria-label={`${label} ${pad(item)}`}
-            aria-pressed={item === value}
-            disabled={disabled}
-            onClick={() => onChange(item)}
-          >
-            {pad(item)}
-          </button>
-        ))}
-        <div className={styles.spacer} />
-      </div>
-    </div>
+    <input
+      ref={inputRef}
+      aria-label={label}
+      title={hourOnly ? lockedHint : undefined}
+      className={cx(styles.timeBox, hourOnly && styles.timeBoxLocked)}
+      value={formatMask(digits)}
+      inputMode="numeric"
+      spellCheck={false}
+      onFocus={() => {
+        setDraft(committed);
+        setCursor(0);
+      }}
+      onBlur={() => setDraft(null)}
+      onKeyDown={onKeyDown}
+      onPaste={onPaste}
+      onClick={syncCursorFromInput}
+      onChange={() => {
+        // Digit edits are handled in onKeyDown so colons stay fixed.
+      }}
+    />
   );
 }
 
-function timeParts(value: DateTime): TimeOfDayParts {
-  if (!value.isValid()) {
+function digitsFromParts(parts: TimeOfDayParts) {
+  return `${pad(parts.hour)}${pad(parts.minute)}${pad(parts.second)}`;
+}
+
+function partsFromDigits(digits: string): TimeOfDayParts {
+  const padded = digits.padEnd(6, '0').slice(0, 6);
+  return {
+    hour: clamp(Number(padded.slice(0, 2)), 23),
+    minute: clamp(Number(padded.slice(2, 4)), 59),
+    second: clamp(Number(padded.slice(4, 6)), 59),
+  };
+}
+
+function normalizeDigits(digits: string, lockedParts?: TimeOfDayParts) {
+  const next = partsFromDigits(digits);
+  if (lockedParts) {
+    next.minute = lockedParts.minute;
+    next.second = lockedParts.second;
+  }
+  return digitsFromParts(next);
+}
+
+function formatMask(digits: string) {
+  const padded = digits.padEnd(6, '0').slice(0, 6);
+  return `${padded.slice(0, 2)}:${padded.slice(2, 4)}:${padded.slice(4, 6)}`;
+}
+
+function replaceDigit(digits: string, index: number, digit: string) {
+  return `${digits.slice(0, index)}${digit}${digits.slice(index + 1)}`;
+}
+
+function caretToDigit(caret: number) {
+  if (caret <= 1) {
+    return caret;
+  }
+  if (caret <= 4) {
+    return caret - 1;
+  }
+  if (caret <= 7) {
+    return caret - 2;
+  }
+  return 6;
+}
+
+function digitToCaret(digit: number) {
+  if (digit <= 1) {
+    return digit;
+  }
+  if (digit <= 3) {
+    return digit + 1;
+  }
+  if (digit <= 5) {
+    return digit + 2;
+  }
+  return 8;
+}
+
+function clamp(value: number, max: number) {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(max, value));
+}
+
+function timeParts(value: DateTime, textValue: string): TimeOfDayParts {
+  if (value.isValid()) {
+    return {
+      hour: Number(value.format('HH')),
+      minute: Number(value.format('mm')),
+      second: Number(value.format('ss')),
+    };
+  }
+
+  const match = textValue.match(/(\d{1,2}):(\d{1,2}):(\d{1,2})$/);
+  if (!match) {
     return { hour: 0, minute: 0, second: 0 };
   }
 
   return {
-    hour: Number(value.format('HH')),
-    minute: Number(value.format('mm')),
-    second: Number(value.format('ss')),
+    hour: Number(match[1]),
+    minute: Number(match[2]),
+    second: Number(match[3]),
   };
 }
 
-function formatDate(value: DateTime) {
-  return value.isValid() ? value.format('YYYY-MM-DD') : '----/--/--';
+function dateFormat() {
+  return (commonFormat ?? systemDateFormats.fullDate).split(' ')[0] || 'YYYY-MM-DD';
 }
 
-function formatTime(value: DateTime) {
-  return value.isValid() ? value.format('HH:mm:ss') : '--:--:--';
+function datePart(value: DateTime, textValue: string) {
+  if (value.isValid()) {
+    return value.format(dateFormat());
+  }
+
+  return textValue.trim().split(/\s+/)[0] ?? '';
+}
+
+function joinDateAndTime(dateValue: string, parts: TimeOfDayParts) {
+  return `${dateValue} ${pad(parts.hour)}:${pad(parts.minute)}:${pad(parts.second)}`;
 }
 
 function pad(value: number) {
@@ -247,7 +389,8 @@ function pad(value: number) {
 }
 
 function getStyles(theme: GrafanaTheme2) {
-  const wheelHeight = ITEM_HEIGHT * VISIBLE_ITEMS;
+  const fieldHeight = theme.spacing(theme.components.height.md);
+  const fieldFontSize = theme.typography.size.md;
 
   return {
     container: css({
@@ -258,82 +401,54 @@ function getStyles(theme: GrafanaTheme2) {
       maxWidth: '100%',
       minWidth: 0,
     }),
-    wheels: css({
-      position: 'relative',
+    fields: css({
       display: 'grid',
-      gridTemplateColumns: 'repeat(3, 1fr)',
-      gap: theme.spacing(0.5),
-    }),
-    highlight: css({
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      top: `calc(${theme.spacing(2.5)} + ${ITEM_HEIGHT * 2}px)`,
-      height: ITEM_HEIGHT,
-      borderRadius: theme.shape.radius.default,
-      background: theme.colors.action.hover,
-      pointerEvents: 'none',
-    }),
-    wheel: css({
-      display: 'flex',
-      flexDirection: 'column',
-      minWidth: 0,
-    }),
-    wheelDisabled: css({
-      opacity: 0.45,
-    }),
-    wheelLabel: css({
-      display: 'flex',
+      gridTemplateColumns: 'auto minmax(118px, 1.15fr) minmax(96px, 1fr)',
+      columnGap: theme.spacing(1),
+      rowGap: theme.spacing(1),
       alignItems: 'center',
-      justifyContent: 'center',
-      gap: theme.spacing(0.25),
-      color: theme.colors.text.secondary,
+    }),
+    fieldsHourOnly: css({
+      gridTemplateColumns: 'auto minmax(118px, 1.15fr) minmax(96px, 1fr) auto',
+    }),
+    bound: css({
+      display: 'contents',
+    }),
+    label: css({
+      margin: 0,
+      color: theme.colors.text.primary,
       fontSize: theme.typography.bodySmall.fontSize,
-      lineHeight: theme.spacing(2.5),
+      fontWeight: theme.typography.fontWeightMedium,
+      lineHeight: fieldHeight,
     }),
-    wheelInfo: css({
-      display: 'inline-flex',
-      alignItems: 'center',
-      cursor: 'help',
-    }),
-    scroller: css({
-      height: wheelHeight,
-      overflowY: 'auto',
-      scrollSnapType: 'y mandatory',
-      overscrollBehavior: 'contain',
-      scrollbarWidth: 'none',
-      '&::-webkit-scrollbar': {
-        display: 'none',
+    dateField: css({
+      minWidth: 118,
+      input: {
+        textAlign: 'center',
       },
     }),
-    scrollerDisabled: css({
-      overflow: 'hidden',
-      pointerEvents: 'none',
-      touchAction: 'none',
-      overscrollBehavior: 'none',
-    }),
-    spacer: css({
-      height: ITEM_HEIGHT * 2,
-    }),
-    item: css({
-      display: 'block',
+    timeBox: css({
       width: '100%',
-      height: ITEM_HEIGHT,
-      padding: 0,
-      border: 'none',
-      background: 'transparent',
-      color: theme.colors.text.secondary,
-      fontSize: theme.typography.bodySmall.fontSize,
+      minWidth: 96,
+      height: fieldHeight,
+      padding: theme.spacing(0, 1),
+      border: `1px solid ${theme.components.input.borderColor}`,
+      borderRadius: theme.shape.radius.default,
+      background: theme.components.input.background,
+      color: theme.components.input.text,
+      fontSize: fieldFontSize,
       fontVariantNumeric: 'tabular-nums',
-      lineHeight: `${ITEM_HEIGHT}px`,
+      lineHeight: fieldHeight,
       textAlign: 'center',
-      cursor: 'pointer',
-      scrollSnapAlign: 'center',
-      scrollSnapStop: 'always',
+      letterSpacing: '0.04em',
+      cursor: 'text',
+      '&:focus': {
+        outline: 'none',
+        borderColor: theme.colors.primary.border,
+      },
     }),
-    itemSelected: css({
-      color: theme.colors.text.primary,
-      fontWeight: theme.typography.fontWeightMedium,
+    timeBoxLocked: css({
+      background: theme.colors.background.secondary,
     }),
   };
 }

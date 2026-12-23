@@ -4,12 +4,21 @@ import { FocusScope } from '@react-aria/focus';
 import { OverlayContainer, useOverlay } from '@react-aria/overlays';
 import { createRef, type FormEvent, memo, useCallback, useEffect, useState } from 'react';
 
-import { type DateTime, dateTimeForTimeZone, getTimeZone, type GrafanaTheme2, type TimeZone } from '@grafana/data';
+import {
+  type DateTime,
+  dateTimeForTimeZone,
+  dateTimeFormat,
+  getTimeZone,
+  type GrafanaTheme2,
+  type TimeZone,
+} from '@grafana/data';
 import { selectors } from '@grafana/e2e-selectors';
 
 import { useStyles2, useTheme2 } from '../../../themes/ThemeContext';
 import { getModalStyles } from '../../Modal/getModalStyles';
 import { type WeekStart } from '../WeekStartPicker';
+
+import { commonFormat } from '../commonFormat';
 
 import { Body, snapCalendarDateTime } from './CalendarBody';
 import { Footer } from './CalendarFooter';
@@ -71,7 +80,11 @@ export interface TimePickerCalendarProps {
   to: DateTime;
   onClose: () => void;
   onApply: (e: FormEvent<HTMLButtonElement>) => void;
-  onChange: (from: DateTime, to: DateTime) => void;
+  onChange: (from: DateTime | string, to: DateTime | string) => void;
+  fromValue?: string;
+  toValue?: string;
+  fromInvalid?: boolean;
+  toInvalid?: boolean;
   weekStart?: WeekStart;
 
   /**
@@ -83,7 +96,7 @@ export interface TimePickerCalendarProps {
   isReversed?: boolean;
   hourOnly?: boolean;
   onRangeDayClick?: () => void;
-  /** Render the calendar and time wheels in-place instead of a popup. */
+  /** Render the calendar and time selects in-place instead of a popup. */
   inline?: boolean;
   isCalendarOpen?: boolean;
   onToggleCalendar?: () => void;
@@ -93,10 +106,22 @@ function TimePickerCalendar(props: TimePickerCalendarProps) {
   const theme = useTheme2();
   const { modalBackdrop } = useStyles2(getModalStyles);
   const styles = getStyles(theme, props.isReversed);
-  const { isOpen, isFullscreen: isFullscreenProp, onClose, from, to, timeZone, hourOnly, onChange, inline } = props;
+  const {
+    isOpen,
+    isFullscreen: isFullscreenProp,
+    onClose,
+    from,
+    to,
+    fromValue,
+    toValue,
+    fromInvalid,
+    toInvalid,
+    timeZone,
+    hourOnly,
+    onChange,
+    inline,
+  } = props;
   const ref = createRef<HTMLElement>();
-  const [activeBound, setActiveBound] = useState<CalendarTimeBound>('from');
-  const [pickingStart, setPickingStart] = useState(true);
   const [isCalendarOpen, setIsCalendarOpen] = useState(true);
   const { dialogProps } = useDialog(
     {
@@ -115,37 +140,24 @@ function TimePickerCalendar(props: TimePickerCalendarProps) {
 
   useEffect(() => {
     if (isOpen || inline) {
-      setActiveBound('from');
-      setPickingStart(true);
       setIsCalendarOpen(true);
     }
   }, [inline, isOpen]);
 
-  const onRangeDayClick = useCallback(() => {
-    if (pickingStart) {
-      setActiveBound('to');
-      setPickingStart(false);
-    } else {
-      setPickingStart(true);
-      setActiveBound('from');
-      setIsCalendarOpen(false);
-    }
-  }, [pickingStart]);
-
   const onTimeChange = useCallback(
-    (parts: TimeOfDayParts) => {
-      const current = activeBound === 'from' ? from : to;
+    (bound: CalendarTimeBound, parts: TimeOfDayParts) => {
+      const current = bound === 'from' ? from : to;
       let next = applyTimeOfDay(current, parts, timeZone);
       if (hourOnly) {
-        next = snapCalendarDateTime(next, timeZone, activeBound === 'from' ? 'start' : 'end');
+        next = snapCalendarDateTime(next, timeZone, bound === 'from' ? 'start' : 'end');
       }
-      if (activeBound === 'from') {
+      if (bound === 'from') {
         onChange(next, to);
       } else {
         onChange(from, next);
       }
     },
-    [activeBound, from, hourOnly, onChange, timeZone, to]
+    [from, hourOnly, onChange, timeZone, to]
   );
 
   // This prop is confusingly worded, so rename it to something more intuitive.
@@ -155,17 +167,16 @@ function TimePickerCalendar(props: TimePickerCalendarProps) {
     <CalendarTimePicker
       from={from}
       to={to}
-      activeBound={activeBound}
+      fromValue={fromValue ?? formatBound(from, timeZone)}
+      toValue={toValue ?? formatBound(to, timeZone)}
+      fromInvalid={fromInvalid}
+      toInvalid={toInvalid}
       hourOnly={hourOnly}
       calendar={
-        <Body
-          {...props}
-          onRangeDayClick={onRangeDayClick}
-          isCalendarOpen={isCalendarOpen}
-          onToggleCalendar={() => setIsCalendarOpen((open) => !open)}
-        />
+        <Body {...props} isCalendarOpen={isCalendarOpen} onToggleCalendar={() => setIsCalendarOpen((open) => !open)} />
       }
-      onActiveBoundChange={setActiveBound}
+      onFromValueChange={(next) => onChange(next, toValue ?? formatBound(to, timeZone))}
+      onToValueChange={(next) => onChange(fromValue ?? formatBound(from, timeZone), next)}
       onTimeChange={onTimeChange}
     />
   );
@@ -220,6 +231,10 @@ function TimePickerCalendar(props: TimePickerCalendarProps) {
     </OverlayContainer>
   );
 }
+function formatBound(value: DateTime, timeZone?: TimeZone) {
+  return value.isValid() ? dateTimeFormat(value, { timeZone, format: commonFormat }) : '';
+}
+
 function applyTimeOfDay(existing: DateTime, parts: TimeOfDayParts, timeZone?: TimeZone): DateTime {
   const next = dateTimeForTimeZone(getTimeZone({ timeZone }), existing.isValid() ? existing : new Date());
   next.set('hour', parts.hour);
