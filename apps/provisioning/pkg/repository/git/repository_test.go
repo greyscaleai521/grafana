@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,6 +104,33 @@ func TestNewGit(t *testing.T) {
 	require.Equal(t, "https://git.example.com/owner/repo.git", gitRepo.URL())
 	require.Equal(t, "main", gitRepo.Branch())
 	require.Equal(t, config, gitRepo.Config())
+}
+
+func TestNewRepository_SendsUserAgent(t *testing.T) {
+	var mu sync.Mutex
+	var agents []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		agents = append(agents, r.UserAgent())
+		mu.Unlock()
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+
+	config := &provisioning.Repository{Spec: provisioning.RepositorySpec{Type: provisioning.GitHubRepositoryType}}
+	gitRepo, err := NewRepository(t.Context(), config, RepositoryConfig{URL: server.URL + "/owner/repo", Branch: "main"})
+	require.NoError(t, err)
+
+	ok, err := gitRepo.(*gitRepository).client.CanRead(t.Context())
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, agents)
+	for _, agent := range agents {
+		require.Equal(t, userAgent, agent)
+	}
 }
 
 func TestCreateSignature(t *testing.T) {
@@ -256,7 +285,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "success - all checks pass",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/main",
@@ -276,7 +305,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - not authorized (error)",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(false, errors.New("auth error"))
+				mockClient.CanReadReturns(false, errors.New("auth error"))
 			},
 			gitConfig: RepositoryConfig{
 				Branch: "main",
@@ -297,7 +326,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - not authorized (false result)",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(false, nil)
+				mockClient.CanReadReturns(false, nil)
 			},
 			gitConfig: RepositoryConfig{
 				Branch: "main",
@@ -318,7 +347,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - repository not found (error)",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(false, errors.New("repo error"))
 			},
 			gitConfig: RepositoryConfig{
@@ -340,7 +369,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - repository not found (false result)",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(false, nil)
 			},
 			gitConfig: RepositoryConfig{
@@ -362,7 +391,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - branch not found (error)",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{}, errors.New("branch not found"))
 			},
@@ -385,7 +414,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - branch not found (other branches exist)",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{}, nanogit.ErrObjectNotFound)
 				mockClient.ListRefsReturns([]nanogit.Ref{
@@ -411,7 +440,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - branch not found (empty repository)",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{}, nanogit.ErrObjectNotFound)
 				mockClient.ListRefsReturns([]nanogit.Ref{}, nil)
@@ -440,7 +469,7 @@ func TestGitRepository_Test(t *testing.T) {
 					{Name: "refs/heads/main", Hash: hash.MustFromHex("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2")},
 					{Name: "refs/heads/develop", Hash: hash.MustFromHex("b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3")},
 				}, nil)
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/main",
@@ -465,7 +494,7 @@ func TestGitRepository_Test(t *testing.T) {
 					{Name: "refs/heads/master", Hash: hash.MustFromHex("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2")},
 					{Name: "refs/heads/develop", Hash: hash.MustFromHex("b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3")},
 				}, nil)
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/master",
@@ -491,7 +520,7 @@ func TestGitRepository_Test(t *testing.T) {
 					{Name: "refs/heads/develop", Hash: hash.MustFromHex("b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3")},
 					{Name: "refs/heads/alpha", Hash: hash.MustFromHex("c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4")},
 				}, nil)
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/alpha",
@@ -545,9 +574,9 @@ func TestGitRepository_Test(t *testing.T) {
 			wantError:   errors.New("list refs: network error"),
 		},
 		{
-			name: "failure - unauthorized (HTTP 401) from IsAuthorized",
+			name: "failure - unauthorized (HTTP 401) from CanRead",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(false, client.NewUnauthorizedError("GET", "/info/refs", nil))
+				mockClient.CanReadReturns(false, client.NewUnauthorizedError("GET", "/info/refs", nil))
 			},
 			gitConfig: RepositoryConfig{
 				Branch: "main",
@@ -568,7 +597,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - permission denied (HTTP 403) from RepoExists",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(false, client.NewPermissionDeniedError("POST", "/git-receive-pack", nil))
 			},
 			gitConfig: RepositoryConfig{
@@ -590,7 +619,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - server unavailable (HTTP 503) from GetRef",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{}, client.NewServerUnavailableError("GET", 503, nil))
 			},
@@ -613,7 +642,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - unauthorized (HTTP 401) from GetRef",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{}, client.NewUnauthorizedError("GET", "/info/refs?service=git-upload-pack", nil))
 			},
@@ -636,7 +665,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - permission denied (HTTP 403) from GetRef",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{}, client.NewPermissionDeniedError("GET", "/info/refs", nil))
 			},
@@ -659,7 +688,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - server unavailable (HTTP 503) from RepoExists",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(false, client.NewServerUnavailableError("GET", 502, errors.New("bad gateway")))
 			},
 			gitConfig: RepositoryConfig{
@@ -681,7 +710,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "success - write permission check passes when workflows are configured",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/main",
@@ -703,7 +732,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - write permission denied when workflows are configured",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/main",
@@ -731,7 +760,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - write permission check error when workflows are configured",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/main",
@@ -759,7 +788,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "failure - permission denied (HTTP 403) from CanWrite",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/main",
@@ -787,7 +816,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "success - read-only repository skips write permission check",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/main",
@@ -809,7 +838,7 @@ func TestGitRepository_Test(t *testing.T) {
 		{
 			name: "success - empty workflows array skips write permission check",
 			setupMock: func(mockClient *mocks.FakeClient) {
-				mockClient.IsAuthorizedReturns(true, nil)
+				mockClient.CanReadReturns(true, nil)
 				mockClient.RepoExistsReturns(true, nil)
 				mockClient.GetRefReturns(nanogit.Ref{
 					Name: "refs/heads/main",
@@ -857,9 +886,9 @@ func TestGitRepository_Test(t *testing.T) {
 				require.Equal(t, tt.wantResults, results, "Test results mismatch")
 
 				// Verify mock calls only when the flow reaches those steps.
-				// Cases that fail early (e.g., no branches from GetDefaultBranch) never call IsAuthorized.
-				if mockClient.IsAuthorizedCallCount() > 0 {
-					require.Equal(t, 1, mockClient.IsAuthorizedCallCount(), "IsAuthorized should be called exactly once")
+				// Cases that fail early (e.g., no branches from GetDefaultBranch) never call CanRead.
+				if mockClient.CanReadCallCount() > 0 {
+					require.Equal(t, 1, mockClient.CanReadCallCount(), "CanRead should be called exactly once")
 				}
 
 				if mockClient.RepoExistsCallCount() > 0 {
@@ -885,7 +914,7 @@ func TestGitRepository_Test(t *testing.T) {
 func TestGitRepository_Test_CanWriteValidation(t *testing.T) {
 	t.Run("verifies CanWrite is called for repositories with write workflows", func(t *testing.T) {
 		mockClient := &mocks.FakeClient{}
-		mockClient.IsAuthorizedReturns(true, nil)
+		mockClient.CanReadReturns(true, nil)
 		mockClient.RepoExistsReturns(true, nil)
 		mockClient.GetRefReturns(nanogit.Ref{
 			Name: "refs/heads/main",
@@ -918,7 +947,7 @@ func TestGitRepository_Test_CanWriteValidation(t *testing.T) {
 
 	t.Run("verifies CanWrite is NOT called for read-only repositories", func(t *testing.T) {
 		mockClient := &mocks.FakeClient{}
-		mockClient.IsAuthorizedReturns(true, nil)
+		mockClient.CanReadReturns(true, nil)
 		mockClient.RepoExistsReturns(true, nil)
 		mockClient.GetRefReturns(nanogit.Ref{
 			Name: "refs/heads/main",
@@ -950,7 +979,7 @@ func TestGitRepository_Test_CanWriteValidation(t *testing.T) {
 
 	t.Run("verifies CanWrite is called for branch workflow", func(t *testing.T) {
 		mockClient := &mocks.FakeClient{}
-		mockClient.IsAuthorizedReturns(true, nil)
+		mockClient.CanReadReturns(true, nil)
 		mockClient.RepoExistsReturns(true, nil)
 		mockClient.GetRefReturns(nanogit.Ref{
 			Name: "refs/heads/main",
@@ -983,7 +1012,7 @@ func TestGitRepository_Test_CanWriteValidation(t *testing.T) {
 
 	t.Run("verifies Test fails when CanWrite denies access", func(t *testing.T) {
 		mockClient := &mocks.FakeClient{}
-		mockClient.IsAuthorizedReturns(true, nil)
+		mockClient.CanReadReturns(true, nil)
 		mockClient.RepoExistsReturns(true, nil)
 		mockClient.GetRefReturns(nanogit.Ref{
 			Name: "refs/heads/main",
@@ -2229,6 +2258,10 @@ func TestNewGitRepository(t *testing.T) {
 				require.Equal(t, tt.expectURL, gitRepo.URL())
 				require.Equal(t, tt.gitConfig.Branch, gitRepo.Branch())
 				require.Equal(t, config, gitRepo.Config())
+				// The hardcoded per-file content cap is always seeded into the
+				// post-read size check so oversized blobs are rejected even if
+				// WithMaxFileSize is never called explicitly.
+				require.Equal(t, int64(maxFileContentBytes), gitRepo.(*gitRepository).maxBytes.Load())
 			}
 		})
 	}
